@@ -1,0 +1,217 @@
+<?php
+require_once 'db.php';
+header('Content-Type: application/json; charset=utf-8');
+
+$method = $_SERVER['REQUEST_METHOD'];
+
+function detectCategorySlug(string $categoryName): string {
+    $v = mb_strtolower(trim($categoryName), 'UTF-8');
+    if (in_array($v, ['اقتصادية', 'اقتصادي', 'سيدان', 'economy', 'sedan'], true)) {
+        return 'economy';
+    }
+    if (in_array($v, ['عائلية', 'عائلي', 'فاخرة', 'family', 'luxury'], true)) {
+        return 'family';
+    }
+    if (in_array($v, ['بكب', 'بيك أب', 'بيك اب', 'pickup'], true)) {
+        return 'pickup';
+    }
+    return 'economy';
+}
+
+// التحقق من الصلاحية (الموظف والمدير فقط)
+$role = $_GET['role'] ?? '';
+$input = [];
+if ($method !== 'GET') {
+    $input = json_decode(file_get_contents('php://input'), true) ?? [];
+    $role = $input['role'] ?? $role;
+}
+
+if (!in_array($role, ['employee', 'admin'], true)) {
+    http_response_code(403);
+    echo json_encode(['status' => 'error', 'message' => 'غير مصرح لك بالوصول إلى لوحة الإدارة'], JSON_UNESCAPED_UNICODE);
+    exit;
+}
+
+// 1) جلب الحجوزات والسيارات والإحصائيات
+if ($method === 'GET') {
+    try {
+        $bookingsStmt = $pdo->query("
+            SELECT 
+                b.id,
+                b.car_id,
+                b.customer_id,
+                b.customer_name,
+                b.customer_phone,
+                b.rental_days,
+                b.total_amount,
+                b.payment_method,
+                b.payment_status,
+                b.created_at,
+                c.name AS car_name,
+                c.category,
+                c.category_name,
+                c.price AS daily_price,
+                c.image,
+                c.is_reserved
+            FROM bookings b
+            LEFT JOIN cars c ON b.car_id = c.id
+            ORDER BY b.id DESC
+        ");
+        $bookings = $bookingsStmt->fetchAll();
+
+        $carsStmt = $pdo->query("
+            SELECT id, name, category, category_name, price, image, is_reserved
+            FROM cars
+            ORDER BY id DESC
+        ");
+        $cars = $carsStmt->fetchAll();
+
+        $totalRevenue = 0;
+        foreach ($bookings as $b) {
+            $totalRevenue += (float)($b['total_amount'] ?? 0);
+        }
+
+        $totalCars = count($cars);
+        $reservedCars = 0;
+        foreach ($cars as $c) {
+            if ((int)$c['is_reserved'] === 1) {
+                $reservedCars++;
+            }
+        }
+        $availableCars = $totalCars - $reservedCars;
+
+        echo json_encode([
+            'status' => 'success',
+            'stats' => [
+                'total_bookings' => count($bookings),
+                'total_revenue' => $totalRevenue,
+                'total_cars' => $totalCars,
+                'available_cars' => $availableCars,
+                'reserved_cars' => $reservedCars
+            ],
+            'bookings' => $bookings,
+            'cars' => $cars
+        ], JSON_UNESCAPED_UNICODE);
+        exit;
+    } catch (Exception $e) {
+        http_response_code(500);
+        echo json_encode(['status' => 'error', 'message' => 'تعذر جلب بيانات لوحة الإدارة'], JSON_UNESCAPED_UNICODE);
+        exit;
+    }
+}
+
+$action = $input['action'] ?? '';
+
+// 2) إنهاء الحجز وإتاحة السيارة (للموظف والمدير)
+if ($action === 'release_car') {
+    $bookingId = (int)($input['bookingId'] ?? 0);
+    if ($bookingId <= 0) {
+        echo json_encode(['status' => 'error', 'message' => 'رقم الحجز غير صالح'], JSON_UNESCAPED_UNICODE);
+        exit;
+    }
+
+    try {
+        $pdo->beginTransaction();
+
+        $find = $pdo->prepare("SELECT car_id FROM bookings WHERE id = ?");
+        $find->execute([$bookingId]);
+        $booking = $find->fetch();
+
+        if (!$booking) {
+            $pdo->rollBack();
+            echo json_encode(['status' => 'error', 'message' => 'الحجز غير موجود'], JSON_UNESCAPED_UNICODE);
+            exit;
+        }
+
+        $carId = (int)$booking['car_id'];
+
+        $del = $pdo->prepare("DELETE FROM bookings WHERE id = ?");
+        $del->execute([$bookingId]);
+
+        $freeCar = $pdo->prepare("UPDATE cars SET is_reserved = 0 WHERE id = ?");
+        $freeCar->execute([$carId]);
+
+        $pdo->commit();
+        echo json_encode(['status' => 'success', 'message' => 'تم إنهاء الحجز وإتاحة السيارة للعملاء'], JSON_UNESCAPED_UNICODE);
+        exit;
+    } catch (Exception $e) {
+        if ($pdo->inTransaction()) $pdo->rollBack();
+        http_response_code(500);
+        echo json_encode(['status' => 'error', 'message' => 'حدث خطأ أثناء إنهاء الحجز'], JSON_UNESCAPED_UNICODE);
+        exit;
+    }
+}
+
+// العمليات التالية للمدير (admin) فقط
+if ($role !== 'admin') {
+    http_response_code(403);
+    echo json_encode(['status' => 'error', 'message' => 'هذه الصلاحية مخصصة للمدير فقط'], JSON_UNESCAPED_UNICODE);
+    exit;
+}
+
+// 3) إضافة سيارة جديدة (للمدير فقط)
+if ($action === 'add_car') {
+    $name = trim($input['name'] ?? '');
+    $categoryName = trim($input['category_name'] ?? 'اقتصادية');
+    $category = detectCategorySlug($categoryName);
+    $price = (float)($input['price'] ?? 0);
+    $image = trim($input['image'] ?? '');
+
+    if ($name === '' || $price <= 0) {
+        echo json_encode(['status' => 'error', 'message' => 'يرجى إدخال اسم السيارة والسعر اليومي بشكل صحيح'], JSON_UNESCAPED_UNICODE);
+        exit;
+    }
+
+    try {
+        $stmt = $pdo->prepare("INSERT INTO cars (name, category, category_name, price, image, is_reserved) VALUES (?, ?, ?, ?, ?, 0)");
+        $stmt->execute([$name, $category, $categoryName, $price, $image]);
+
+        echo json_encode([
+            'status' => 'success',
+            'message' => 'تمت إضافة السيارة بنجاح!',
+            'car_id' => (int)$pdo->lastInsertId()
+        ], JSON_UNESCAPED_UNICODE);
+        exit;
+    } catch (Exception $e) {
+        http_response_code(500);
+        echo json_encode(['status' => 'error', 'message' => 'تعذر إضافة السيارة'], JSON_UNESCAPED_UNICODE);
+        exit;
+    }
+}
+
+// 4) حذف سيارة (للمدير فقط)
+if ($action === 'delete_car') {
+    $carId = (int)($input['carId'] ?? 0);
+    if ($carId <= 0) {
+        echo json_encode(['status' => 'error', 'message' => 'رقم السيارة غير صالح'], JSON_UNESCAPED_UNICODE);
+        exit;
+    }
+
+    try {
+        $check = $pdo->prepare("SELECT is_reserved FROM cars WHERE id = ?");
+        $check->execute([$carId]);
+        $car = $check->fetch();
+
+        if (!$car) {
+            echo json_encode(['status' => 'error', 'message' => 'السيارة غير موجودة'], JSON_UNESCAPED_UNICODE);
+            exit;
+        }
+
+        if ((int)$car['is_reserved'] === 1) {
+            echo json_encode(['status' => 'error', 'message' => 'لا يمكن حذف سيارة محجوزة حالياً'], JSON_UNESCAPED_UNICODE);
+            exit;
+        }
+
+        $del = $pdo->prepare("DELETE FROM cars WHERE id = ?");
+        $del->execute([$carId]);
+
+        echo json_encode(['status' => 'success', 'message' => 'تم حذف السيارة بنجاح'], JSON_UNESCAPED_UNICODE);
+        exit;
+    } catch (Exception $e) {
+        http_response_code(500);
+        echo json_encode(['status' => 'error', 'message' => 'تعذر حذف السيارة'], JSON_UNESCAPED_UNICODE);
+        exit;
+    }
+}
+
+echo json_encode(['status' => 'error', 'message' => 'عملية غير معروفة'], JSON_UNESCAPED_UNICODE);
