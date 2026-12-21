@@ -1,0 +1,32 @@
+<?php
+require_once 'db.php';
+
+$stmt = $pdo->query("
+    SELECT 
+        id,
+        name,
+        category,
+        category_name AS categoryName,
+        price,
+        old_price AS oldPrice,
+        passengers,
+        transmission,
+        image,
+        is_reserved AS isReserved,
+        has_offer AS hasOffer
+    FROM cars
+    ORDER BY id ASC
+");
+
+$cars = $stmt->fetchAll();
+
+foreach ($cars as &$car) {
+    $car['id'] = (int)$car['id'];
+    $car['price'] = (float)$car['price'];
+    $car['oldPrice'] = $car['oldPrice'] !== null ? (float)$car['oldPrice'] : null;
+    $car['passengers'] = (int)$car['passengers'];
+    $car['isReserved'] = (bool)$car['isReserved'];
+    $car['hasOffer'] = (bool)$car['hasOffer'];
+}
+
+echo json_encode($cars, JSON_UNESCAPED_UNICODE);
