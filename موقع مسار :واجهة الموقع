@@ -1,0 +1,375 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>مسار | لوحة الإدارة والتشغيل</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@600;700;800;900&display=swap" rel="stylesheet">
+    <style>
+        body {
+            font-family: 'Cairo', sans-serif;
+            background-color: #f8fafc;
+        }
+    </style>
+</head>
+<body class="text-slate-800 min-h-screen">
+
+    <!-- الشريط العلوي -->
+    <header class="bg-white border-b border-slate-200 sticky top-0 z-30">
+        <div class="max-w-6xl mx-auto px-4 py-3.5 flex flex-wrap items-center justify-between gap-3">
+            <div class="flex items-center gap-3">
+                <a href="index.html" class="text-xl font-black text-blue-600 tracking-tight">مسار</a>
+                <span id="roleBadge" class="px-3 py-1 rounded-full text-xs font-extrabold bg-blue-50 text-blue-700 border border-blue-200">
+                    جاري التحقق...
+                </span>
+                <span id="staffName" class="text-xs font-bold text-slate-500"></span>
+            </div>
+
+            <div class="flex items-center gap-2">
+                <a href="index.html" class="px-3.5 py-2 rounded-xl text-xs font-extrabold bg-slate-100 hover:bg-slate-200 text-slate-700 transition">
+                    الصفحة الرئيسية
+                </a>
+                <button onclick="logoutStaff()" class="px-3.5 py-2 rounded-xl text-xs font-extrabold bg-red-50 hover:bg-red-100 text-red-600 border border-red-200 transition">
+                    تسجيل الخروج
+                </button>
+            </div>
+        </div>
+    </header>
+
+    <main id="dashboardContent" class="max-w-6xl mx-auto px-4 py-6 space-y-6 hidden">
+
+        <!-- رسالة تنبيه للعمليات -->
+        <div id="alertBox" class="hidden p-3.5 rounded-2xl text-xs font-extrabold border"></div>
+
+        <!-- الإحصائيات (للمدير فقط) -->
+        <section id="adminStatsSection" class="grid grid-cols-2 md:grid-cols-4 gap-3 hidden">
+            <div class="bg-white p-4 rounded-2xl border border-slate-200 shadow-2xs">
+                <p class="text-[11px] font-bold text-slate-500 mb-1">إجمالي الإيرادات</p>
+                <p id="statRevenue" class="text-lg font-black text-blue-600">0 ر.س</p>
+            </div>
+            <div class="bg-white p-4 rounded-2xl border border-slate-200 shadow-2xs">
+                <p class="text-[11px] font-bold text-slate-500 mb-1">عدد الحجوزات</p>
+                <p id="statBookings" class="text-lg font-black text-slate-800">0</p>
+            </div>
+            <div class="bg-white p-4 rounded-2xl border border-slate-200 shadow-2xs">
+                <p class="text-[11px] font-bold text-slate-500 mb-1">سيارات متاحة</p>
+                <p id="statAvailable" class="text-lg font-black text-emerald-600">0</p>
+            </div>
+            <div class="bg-white p-4 rounded-2xl border border-slate-200 shadow-2xs">
+                <p class="text-[11px] font-bold text-slate-500 mb-1">سيارات محجوزة</p>
+                <p id="statReserved" class="text-lg font-black text-amber-600">0</p>
+            </div>
+        </section>
+
+        <!-- قسم إضافة سيارة جديدة (للمدير فقط) -->
+        <section id="adminAddCarSection" class="bg-white p-5 rounded-3xl border border-slate-200 shadow-2xs hidden">
+            <h2 class="text-sm font-black text-slate-900 mb-3">إضافة سيارة جديدة للأسطول (صلاحية المدير)</h2>
+            <form onsubmit="handleAddCar(event)" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 items-end">
+                <div>
+                    <label class="block text-[11px] font-extrabold text-slate-700 mb-1">اسم السيارة</label>
+                    <input type="text" id="carName" required placeholder="تويوتا كامري 2025" class="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs font-bold focus:outline-none focus:border-blue-600">
+                </div>
+                <div>
+                    <label class="block text-[11px] font-extrabold text-slate-700 mb-1">الفئة</label>
+                    <input type="text" id="carCategory" value="سيدان" required class="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs font-bold focus:outline-none focus:border-blue-600">
+                </div>
+                <div>
+                    <label class="block text-[11px] font-extrabold text-slate-700 mb-1">السعر اليومي (ر.س)</label>
+                    <input type="number" id="carPrice" min="1" step="0.01" required placeholder="180" class="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs font-bold focus:outline-none focus:border-blue-600">
+                </div>
+                <div>
+                    <label class="block text-[11px] font-extrabold text-slate-700 mb-1">مسار أو رابط الصورة</label>
+                    <input type="text" id="carImage" placeholder="images/camry.jpg" class="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs font-bold focus:outline-none focus:border-blue-600" dir="ltr">
+                </div>
+                <button type="submit" class="w-full bg-blue-600 hover:bg-blue-700 text-white font-extrabold py-2.5 px-4 rounded-xl text-xs transition">
+                    + إضافة سيارة
+                </button>
+            </form>
+        </section>
+
+        <!-- جدول الحجوزات النشطة (للموظف والمدير) -->
+        <section class="bg-white p-5 rounded-3xl border border-slate-200 shadow-2xs">
+            <div class="flex items-center justify-between mb-4">
+                <div>
+                    <h2 class="text-sm font-black text-slate-900">حجوزات العملاء والمركبات</h2>
+                    <p class="text-[11px] text-slate-500 font-bold">إنهاء الحجز يُرجع السيارة متاحة للحجز مباشرة</p>
+                </div>
+                <button onclick="loadDashboardData()" class="px-3 py-1.5 rounded-xl text-xs font-extrabold bg-slate-100 hover:bg-slate-200 text-slate-700 transition">
+                    تحديث
+                </button>
+            </div>
+
+            <div class="overflow-x-auto">
+                <table class="w-full text-right border-collapse text-xs">
+                    <thead>
+                        <tr class="border-b border-slate-200 text-slate-500 font-extrabold">
+                            <th class="py-2.5 px-3">#</th>
+                            <th class="py-2.5 px-3">العميل</th>
+                            <th class="py-2.5 px-3">الجوال</th>
+                            <th class="py-2.5 px-3">السيارة</th>
+                            <th class="py-2.5 px-3">الأيام</th>
+                            <th class="py-2.5 px-3">الإجمالي</th>
+                            <th class="py-2.5 px-3">الدفع</th>
+                            <th class="py-2.5 px-3">إجراء</th>
+                        </tr>
+                    </thead>
+                    <tbody id="bookingsTableBody" class="divide-y divide-slate-100 font-bold">
+                        <tr><td colspan="8" class="py-6 text-center text-slate-400">جاري تحميل الحجوزات...</td></tr>
+                    </tbody>
+                </table>
+            </div>
+        </section>
+
+        <!-- جدول السيارات (للمدير لإدارة الأسطول والحذف، وللموظف للاطلاع) -->
+        <section id="carsManagementSection" class="bg-white p-5 rounded-3xl border border-slate-200 shadow-2xs hidden">
+            <h2 class="text-sm font-black text-slate-900 mb-3">إدارة السيارات (صلاحية المدير)</h2>
+            <div class="overflow-x-auto">
+                <table class="w-full text-right border-collapse text-xs">
+                    <thead>
+                        <tr class="border-b border-slate-200 text-slate-500 font-extrabold">
+                            <th class="py-2.5 px-3">السيارة</th>
+                            <th class="py-2.5 px-3">الفئة</th>
+                            <th class="py-2.5 px-3">السعر اليومي</th>
+                            <th class="py-2.5 px-3">الحالة</th>
+                            <th class="py-2.5 px-3">حذف</th>
+                        </tr>
+                    </thead>
+                    <tbody id="carsTableBody" class="divide-y divide-slate-100 font-bold"></tbody>
+                </table>
+            </div>
+        </section>
+
+    </main>
+
+    <script>
+        const API_URL = 'api/staff.php';
+        let currentUser = null;
+
+        function getStoredUser() {
+            try {
+                const raw = localStorage.getItem('currentUser')
+                    || sessionStorage.getItem('currentUser')
+                    || localStorage.getItem('masar_user')
+                    || sessionStorage.getItem('masar_user');
+                if (!raw) return null;
+                const parsed = JSON.parse(raw);
+                return parsed?.user || parsed;
+            } catch {
+                return null;
+            }
+        }
+
+        function showAlert(message, type = 'success') {
+            const box = document.getElementById('alertBox');
+            box.textContent = message;
+            box.className = `p-3.5 rounded-2xl text-xs font-extrabold border ${
+                type === 'success'
+                    ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                    : 'bg-red-50 text-red-700 border-red-200'
+            }`;
+            box.classList.remove('hidden');
+            setTimeout(() => box.classList.add('hidden'), 4000);
+        }
+
+        function logoutStaff() {
+            localStorage.removeItem('currentUser');
+            sessionStorage.removeItem('currentUser');
+            localStorage.removeItem('masar_user');
+            sessionStorage.removeItem('masar_user');
+            window.location.href = 'index.html';
+        }
+
+        async function initDashboard() {
+            currentUser = getStoredUser();
+            const rawRole = (currentUser?.role || currentUser?.user?.role || '').toString().trim().toLowerCase();
+
+            if (!currentUser || !['employee', 'admin'].includes(rawRole)) {
+                alert('هذه الصفحة مخصصة للموظف والمدير فقط');
+                window.location.href = 'index.html';
+                return;
+            }
+
+            currentUser.role = rawRole;
+
+            const badge = document.getElementById('roleBadge');
+            const staffName = document.getElementById('staffName');
+            staffName.textContent = `أهلاً، ${currentUser.name || ''}`;
+
+            if (currentUser.role === 'admin') {
+                badge.textContent = 'المدير (Admin)';
+                badge.className = 'px-3 py-1 rounded-full text-xs font-extrabold bg-purple-50 text-purple-700 border border-purple-200';
+                document.getElementById('adminStatsSection').classList.remove('hidden');
+                document.getElementById('adminAddCarSection').classList.remove('hidden');
+                document.getElementById('carsManagementSection').classList.remove('hidden');
+            } else {
+                badge.textContent = 'موظف (Employee)';
+                badge.className = 'px-3 py-1 rounded-full text-xs font-extrabold bg-sky-50 text-sky-700 border border-sky-200';
+            }
+
+            document.getElementById('dashboardContent').classList.remove('hidden');
+            await loadDashboardData();
+        }
+
+        async function loadDashboardData() {
+            try {
+                const res = await fetch(`${API_URL}?role=${encodeURIComponent(currentUser.role)}`);
+                const data = await res.json();
+
+                if (!res.ok || data.status !== 'success') {
+                    showAlert(data.message || 'تعذر تحميل البيانات', 'error');
+                    return;
+                }
+
+                if (currentUser.role === 'admin' && data.stats) {
+                    document.getElementById('statRevenue').textContent = `${Number(data.stats.total_revenue || 0).toLocaleString()} ر.س`;
+                    document.getElementById('statBookings').textContent = data.stats.total_bookings ?? 0;
+                    document.getElementById('statAvailable').textContent = data.stats.available_cars ?? 0;
+                    document.getElementById('statReserved').textContent = data.stats.reserved_cars ?? 0;
+                }
+
+                renderBookings(data.bookings || []);
+                if (currentUser.role === 'admin') {
+                    renderCars(data.cars || []);
+                }
+            } catch {
+                showAlert('حدث خطأ في الاتصال بالخادم', 'error');
+            }
+        }
+
+        function renderBookings(bookings) {
+            const tbody = document.getElementById('bookingsTableBody');
+            if (!bookings.length) {
+                tbody.innerHTML = `<tr><td colspan="8" class="py-6 text-center text-slate-400">لا توجد حجوزات حالياً</td></tr>`;
+                return;
+            }
+
+            tbody.innerHTML = bookings.map(b => `
+                <tr class="hover:bg-slate-50/80">
+                    <td class="py-3 px-3 text-slate-500">#${b.id}</td>
+                    <td class="py-3 px-3 text-slate-900">${b.customer_name || '-'}</td>
+                    <td class="py-3 px-3 text-slate-600" dir="ltr">${b.customer_phone || '-'}</td>
+                    <td class="py-3 px-3 text-blue-700">${b.car_name || `سيارة #${b.car_id}`}</td>
+                    <td class="py-3 px-3">${b.rental_days ?? 1} أيام</td>
+                    <td class="py-3 px-3 font-black text-slate-900">${Number(b.total_amount || 0).toLocaleString()} ر.س</td>
+                    <td class="py-3 px-3 text-slate-600">${b.payment_status || b.payment_method || '-'}</td>
+                    <td class="py-3 px-3">
+                        <button onclick="releaseCar(${b.id})" class="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-extrabold transition">
+                            إنهاء الحجز وإتاحة السيارة
+                        </button>
+                    </td>
+                </tr>
+            `).join('');
+        }
+
+        function renderCars(cars) {
+            const tbody = document.getElementById('carsTableBody');
+            if (!cars.length) {
+                tbody.innerHTML = `<tr><td colspan="5" class="py-6 text-center text-slate-400">لا توجد سيارات مسجلة</td></tr>`;
+                return;
+            }
+
+            tbody.innerHTML = cars.map(c => {
+                const reserved = Number(c.is_reserved) === 1;
+                return `
+                    <tr class="hover:bg-slate-50/80">
+                        <td class="py-3 px-3 text-slate-900">${c.name}</td>
+                        <td class="py-3 px-3 text-slate-600">${c.category_name || '-'}</td>
+                        <td class="py-3 px-3 text-blue-600 font-black">${Number(c.price || 0).toLocaleString()} ر.س</td>
+                        <td class="py-3 px-3">
+                            <span class="px-2.5 py-1 rounded-full text-[11px] font-extrabold ${
+                                reserved
+                                    ? 'bg-amber-50 text-amber-700 border border-amber-200'
+                                    : 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                            }">
+                                ${reserved ? 'محجوزة' : 'متاحة'}
+                            </span>
+                        </td>
+                        <td class="py-3 px-3">
+                            <button onclick="deleteCar(${c.id})" ${reserved ? 'disabled' : ''} class="px-3 py-1.5 rounded-lg text-[11px] font-extrabold transition ${
+                                reserved
+                                    ? 'bg-slate-100 text-slate-400 cursor-not-allowed'
+                                    : 'bg-red-50 hover:bg-red-100 text-red-600 border border-red-200'
+                            }">
+                                حذف
+                            </button>
+                        </td>
+                    </tr>
+                `;
+            }).join('');
+        }
+
+        async function releaseCar(bookingId) {
+            if (!confirm('هل تريد إنهاء هذا الحجز وإرجاع السيارة متاحة؟')) return;
+
+            try {
+                const res = await fetch(API_URL, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        action: 'release_car',
+                        role: currentUser.role,
+                        bookingId
+                    })
+                });
+                const data = await res.json();
+                showAlert(data.message || 'تم التحديث', data.status === 'success' ? 'success' : 'error');
+                if (data.status === 'success') loadDashboardData();
+            } catch {
+                showAlert('حدث خطأ أثناء تنفيذ العملية', 'error');
+            }
+        }
+
+        async function handleAddCar(event) {
+            event.preventDefault();
+            const payload = {
+                action: 'add_car',
+                role: currentUser.role,
+                name: document.getElementById('carName').value.trim(),
+                category_name: document.getElementById('carCategory').value.trim(),
+                price: parseFloat(document.getElementById('carPrice').value),
+                image: document.getElementById('carImage').value.trim()
+            };
+
+            try {
+                const res = await fetch(API_URL, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(payload)
+                });
+                const data = await res.json();
+                showAlert(data.message || 'تمت الإضافة', data.status === 'success' ? 'success' : 'error');
+                if (data.status === 'success') {
+                    event.target.reset();
+                    loadDashboardData();
+                }
+            } catch {
+                showAlert('تعذر إضافة السيارة', 'error');
+            }
+        }
+
+        async function deleteCar(carId) {
+            if (!confirm('هل أنت متأكد من حذف هذه السيارة؟')) return;
+
+            try {
+                const res = await fetch(API_URL, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        action: 'delete_car',
+                        role: currentUser.role,
+                        carId
+                    })
+                });
+                const data = await res.json();
+                showAlert(data.message || 'تم الحذف', data.status === 'success' ? 'success' : 'error');
+                if (data.status === 'success') loadDashboardData();
+            } catch {
+                showAlert('تعذر حذف السيارة', 'error');
+            }
+        }
+
+        initDashboard();
+    </script>
+</body>
+</html>
