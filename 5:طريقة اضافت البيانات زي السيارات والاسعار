@@ -1,0 +1,189 @@
+<?php
+require_once 'db.php';
+
+$method = $_SERVER['REQUEST_METHOD'];
+
+// جلب حجوزات العميل (GET)
+if ($method === 'GET') {
+    $customerId = (int)($_GET['customerId'] ?? 0);
+    $customerPhone = trim($_GET['customerPhone'] ?? '');
+
+    if ($customerId <= 0 && $customerPhone === '') {
+        echo json_encode(['status' => 'error', 'message' => 'بيانات العميل مطلوبة'], JSON_UNESCAPED_UNICODE);
+        exit;
+    }
+
+    if ($customerId > 0) {
+        $stmt = $pdo->prepare("
+            SELECT b.id, b.car_id, b.rental_days, b.total_amount, b.payment_method, b.payment_status, b.created_at,
+                   c.name AS car_name, c.category_name, c.price AS daily_price, c.image
+            FROM bookings b
+            JOIN cars c ON b.car_id = c.id
+            WHERE b.customer_id = ?
+            ORDER BY b.id DESC
+        ");
+        $stmt->execute([$customerId]);
+    } else {
+        $stmt = $pdo->prepare("
+            SELECT b.id, b.car_id, b.rental_days, b.total_amount, b.payment_method, b.payment_status, b.created_at,
+                   c.name AS car_name, c.category_name, c.price AS daily_price, c.image
+            FROM bookings b
+            JOIN cars c ON b.car_id = c.id
+            WHERE b.customer_phone = ?
+            ORDER BY b.id DESC
+        ");
+        $stmt->execute([$customerPhone]);
+    }
+
+    echo json_encode([
+        'status' => 'success',
+        'bookings' => $stmt->fetchAll()
+    ], JSON_UNESCAPED_UNICODE);
+    exit;
+}
+
+$input = json_decode(file_get_contents('php://input'), true);
+$action = $input['action'] ?? 'create';
+
+// إلغاء حجز وفك حجز السيارة (DELETE / cancel)
+if ($action === 'cancel') {
+    $bookingId = (int)($input['bookingId'] ?? 0);
+    if ($bookingId <= 0) {
+        echo json_encode(['status' => 'error', 'message' => 'رقم الحجز غير صالح'], JSON_UNESCAPED_UNICODE);
+        exit;
+    }
+
+    try {
+        $pdo->beginTransaction();
+
+        $find = $pdo->prepare("SELECT car_id FROM bookings WHERE id = ?");
+        $find->execute([$bookingId]);
+        $row = $find->fetch();
+
+        if (!$row) {
+            $pdo->rollBack();
+            echo json_encode(['status' => 'error', 'message' => 'الحجز غير موجود'], JSON_UNESCAPED_UNICODE);
+            exit;
+        }
+
+        $carId = (int)$row['car_id'];
+
+        $del = $pdo->prepare("DELETE FROM bookings WHERE id = ?");
+        $del->execute([$bookingId]);
+
+        $freeCar = $pdo->prepare("UPDATE cars SET is_reserved = 0 WHERE id = ?");
+        $freeCar->execute([$carId]);
+
+        $pdo->commit();
+        echo json_encode(['status' => 'success', 'message' => 'تم إلغاء الحجز وإتاحة السيارة مجدداً'], JSON_UNESCAPED_UNICODE);
+        exit;
+    } catch (Exception $e) {
+        if ($pdo->inTransaction()) $pdo->rollBack();
+        http_response_code(500);
+        echo json_encode(['status' => 'error', 'message' => 'تعذر إلغاء الحجز'], JSON_UNESCAPED_UNICODE);
+        exit;
+    }
+}
+
+// إنشاء حجز جديد
+$carId = (int)($input['carId'] ?? 0);
+$customerId = isset($input['customerId']) ? (int)$input['customerId'] : null;
+$customerName = trim($input['customerName'] ?? '');
+$customerPhone = trim($input['customerPhone'] ?? '');
+$rentalDays = max(1, (int)($input['rentalDays'] ?? 1));
+$paymentMethod = trim($input['paymentMethod'] ?? 'card');
+
+if ($carId <= 0 || $customerName === '' || $customerPhone === '') {
+    echo json_encode(['status' => 'error', 'message' => 'بيانات الحجز غير مكتملة'], JSON_UNESCAPED_UNICODE);
+    exit;
+}
+
+if (!in_array($paymentMethod, ['card', 'apple_pay', 'cash'], true)) {
+    $paymentMethod = 'card';
+}
+
+$paymentStatus = ($paymentMethod === 'cash') ? 'عند الاستلام' : 'مدفوع إلكترونياً';
+
+try {
+    $pdo->beginTransaction();
+
+    // التحقق من عدم وجود سيارة محجوزة حالياً لنفس العميل
+    if ($customerId) {
+        $activeCheck = $pdo->prepare("
+            SELECT b.id, c.name
+            FROM bookings b
+            JOIN cars c ON b.car_id = c.id
+            WHERE b.customer_id = ? AND c.is_reserved = 1
+            LIMIT 1
+        ");
+        $activeCheck->execute([$customerId]);
+    } else {
+        $activeCheck = $pdo->prepare("
+            SELECT b.id, c.name
+            FROM bookings b
+            JOIN cars c ON b.car_id = c.id
+            WHERE b.customer_phone = ? AND c.is_reserved = 1
+            LIMIT 1
+        ");
+        $activeCheck->execute([$customerPhone]);
+    }
+
+    if ($activeBooking = $activeCheck->fetch()) {
+        $pdo->rollBack();
+        echo json_encode([
+            'status' => 'error',
+            'message' => "لديك حجز نشط مسبقاً ({$activeBooking['name']}). يمكنك مراجعته أو إلغاؤه من حجوزاتي."
+        ], JSON_UNESCAPED_UNICODE);
+        exit;
+    }
+
+    $checkCar = $pdo->prepare("SELECT price, is_reserved FROM cars WHERE id = ? FOR UPDATE");
+    $checkCar->execute([$carId]);
+    $car = $checkCar->fetch();
+
+    if (!$car) {
+        $pdo->rollBack();
+        echo json_encode(['status' => 'error', 'message' => 'السيارة غير موجودة'], JSON_UNESCAPED_UNICODE);
+        exit;
+    }
+
+    if ((int)$car['is_reserved'] === 1) {
+        $pdo->rollBack();
+        echo json_encode(['status' => 'error', 'message' => 'عذراً، هذه السيارة محجوزة مسبقاً'], JSON_UNESCAPED_UNICODE);
+        exit;
+    }
+
+    $totalAmount = (float)$car['price'] * $rentalDays;
+
+    $insertBooking = $pdo->prepare("
+        INSERT INTO bookings (car_id, customer_id, customer_name, customer_phone, rental_days, total_amount, payment_method, payment_status)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    ");
+    $insertBooking->execute([
+        $carId,
+        $customerId ?: null,
+        $customerName,
+        $customerPhone,
+        $rentalDays,
+        $totalAmount,
+        $paymentMethod,
+        $paymentStatus
+    ]);
+
+    $updateCar = $pdo->prepare("UPDATE cars SET is_reserved = 1 WHERE id = ?");
+    $updateCar->execute([$carId]);
+
+    $pdo->commit();
+
+    echo json_encode([
+        'status' => 'success',
+        'message' => "تم تأكيد الحجز والدفع بنجاح! الإجمالي: {$totalAmount} ر.س ({$paymentStatus})."
+    ], JSON_UNESCAPED_UNICODE);
+
+} catch (Exception $e) {
+    if ($pdo->inTransaction()) {
+        $pdo->rollBack();
+    }
+    http_response_code(500);
+    echo json_encode(['status' => 'error', 'message' => 'حدث خطأ أثناء تنفيذ الحجز والدفع'], JSON_UNESCAPED_UNICODE);
+}
