@@ -1,0 +1,64 @@
+<?php
+require_once 'db.php';
+
+$input = json_decode(file_get_contents('php://input'), true);
+$action = $input['action'] ?? '';
+$phone = trim($input['phone'] ?? '');
+$password = $input['password'] ?? '';
+$name = trim($input['name'] ?? '');
+
+if ($phone === '' || $password === '') {
+    echo json_encode(['status' => 'error', 'message' => 'يرجى إدخال رقم الجوال وكلمة المرور'], JSON_UNESCAPED_UNICODE);
+    exit;
+}
+
+if ($action === 'register') {
+    if ($name === '') {
+        echo json_encode(['status' => 'error', 'message' => 'يرجى إدخال الاسم الكامل'], JSON_UNESCAPED_UNICODE);
+        exit;
+    }
+
+    $check = $pdo->prepare("SELECT id FROM customers WHERE phone = ?");
+    $check->execute([$phone]);
+    if ($check->fetch()) {
+        echo json_encode(['status' => 'error', 'message' => 'رقم الجوال مسجل مسبقاً'], JSON_UNESCAPED_UNICODE);
+        exit;
+    }
+
+    $hash = password_hash($password, PASSWORD_DEFAULT);
+    $role = 'customer';
+    $stmt = $pdo->prepare("INSERT INTO customers (name, phone, password_hash, role) VALUES (?, ?, ?, ?)");
+    $stmt->execute([$name, $phone, $hash, $role]);
+
+    echo json_encode([
+        'status' => 'success',
+        'message' => 'تم إنشاء الحساب وتسجيل الدخول بنجاح!',
+        'user' => [
+            'id' => (int)$pdo->lastInsertId(),
+            'name' => $name,
+            'phone' => $phone,
+            'role' => $role
+        ]
+    ], JSON_UNESCAPED_UNICODE);
+    exit;
+}
+
+$stmt = $pdo->prepare("SELECT id, name, phone, password_hash, role FROM customers WHERE phone = ?");
+$stmt->execute([$phone]);
+$user = $stmt->fetch();
+
+if (!$user || !password_verify($password, $user['password_hash'])) {
+    echo json_encode(['status' => 'error', 'message' => 'رقم الجوال أو كلمة المرور غير صحيحة'], JSON_UNESCAPED_UNICODE);
+    exit;
+}
+
+echo json_encode([
+    'status' => 'success',
+    'message' => 'تم تسجيل الدخول بنجاح!',
+    'user' => [
+        'id' => (int)$user['id'],
+        'name' => $user['name'],
+        'phone' => $user['phone'],
+        'role' => $user['role']
+    ]
+], JSON_UNESCAPED_UNICODE);
